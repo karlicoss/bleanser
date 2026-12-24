@@ -35,6 +35,9 @@ xml = [
 zstd = [
     "kompress[zstd]",
 ]
+protobuf = [
+    "protobuf",  # for reading protobuf blobs (required by modules.google_timeline_android)
+]
 HPI = [  # for bleanser.modules.hpi
     "HPI",
 ]
@@ -50,7 +53,7 @@ testing = [
     "ruff",
 
     # optional deps that we include in all testing
-    "bleanser[extra,json,xml]",
+    "bleanser[extra,json,xml,protobuf]",
 ]
 typecheck = [
     "mypy",
@@ -58,6 +61,7 @@ typecheck = [
     "ty",
 
     "types-lxml",
+    "types-protobuf",
 
     { include-group = "testing" },
 ]
