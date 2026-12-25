@@ -357,7 +357,7 @@ def test_sqlite_blobs_allowed(tmp_path: Path) -> None:
 
 def test_sqlite_connections_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    The processor keeps every normalised file, or the error it got instead, until it is done with the whole chunk.
+    The processor keeps a normalised file for as long as it needs it, and the error it got instead until it is done with the whole chunk.
     A connection still open at that point keeps its file open too, so thousands of inputs run the process out of file descriptors.
     """
 

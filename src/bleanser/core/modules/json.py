@@ -77,7 +77,7 @@ if __name__ == '__main__':
 
 def test_json_memory(tmp_path: Path) -> None:
     """
-    Parsed json shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    Parsed json shouldn't stay in memory while the normalised file is in use
     """
     from bleanser.tests.common import retained_memory
 

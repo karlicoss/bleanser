@@ -57,7 +57,7 @@ if __name__ == '__main__':
 
 def test_xml_memory(tmp_path: Path) -> None:
     """
-    Parsed tree shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    Parsed tree shouldn't stay in memory while the normalised file is in use
     """
     import inspect
 

@@ -11,7 +11,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import cache
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import time
 from typing import (
     TYPE_CHECKING,
@@ -147,8 +147,9 @@ class BaseNormaliser:
 
         subclasses would typically override this, reading from 'path' as the input file
 
-        NOTE: the caller might stay inside this context until all inputs are processed, see _compute_groups_serial.
-        Local variables of a generator stay alive while it's suspended at yield, so parsed data kept in them piles up in memory for every input.
+        NOTE: the caller stays inside this context for as long as it needs the normalised file, see _compute_groups_serial.
+        That can be long: a file at the boundary of a group is needed until the group ends, and a few contexts are open at the same time.
+        Local variables of a generator stay alive while it's suspended at yield, so parsed data kept in them stays in memory for all that time.
         To avoid that, parse and process in a separate function/method, so its local variables are gone by the time we yield.
         '''
         yield path
@@ -443,8 +444,11 @@ def _compute_groups_serial(
 
     cleaned2orig: dict[IRes, Path] = {}
     cleaned = []
+    # Normalisation context of each input, open for as long as its normalised file is needed, see release_tmp_output.
+    contexts: dict[Normalised, ExitStack] = {}
 
     def iter_results() -> Iterator[IRes]:
+        # NOTE: this stack is only here to make sure every context is closed in the end, most of them are closed much earlier.
         with ExitStack() as exit_stack:
             for idx, input in enumerate(paths):  # noqa: A001
                 normaliser = Normaliser(original=input, base_tmp_dir=base_tmp_dir)
@@ -455,11 +459,14 @@ def _compute_groups_serial(
                 # ds = total_dir_size(wdir)
                 # logger.debug('total wdir(%s) size: %s', wdir, ds)
                 before = time()
+                context = exit_stack.enter_context(ExitStack())
                 try:
-                    res = exit_stack.enter_context(normaliser.do_normalise())
+                    res = context.enter_context(normaliser.do_normalise())
                 except Exception as e:
                     logger.exception(e)
                     res = e
+                else:
+                    contexts[res] = context
                 after = time()
                 logger.debug('cleanup(%s): took %.2f seconds', input, after - before)
                 # TODO ugh. Exception isn't hashable in general, so at least assert to avoid ambiguity
@@ -475,17 +482,12 @@ def _compute_groups_serial(
     def fset(*paths: Path) -> FileSet:
         return FileSet(paths, wdir=fileset_wdir)
 
-    def unlink_tmp_output(cleaned: Path) -> None:
-        # meh. unlink is a bit manual, but bounds the filesystem use by two dumps
-        # todo maybe unlink whole tmp_dir for normaliser?
-        orig = cleaned2orig[cleaned]
-        if orig == cleaned:
-            # handle 'identity' cleanup -- shouldn't try to remove user files
-            return
-        # meh... just in case
-        assert str(cleaned.resolve()).startswith(str(Path(gettempdir()).resolve())), cleaned
-        # todo no need to unlink in debug mode?
-        cleaned.unlink(missing_ok=True)
+    def release_tmp_output(cleaned: Path) -> None:
+        # Closing the context removes the whole temporary dir of the input: the normalised file, the unpacked copy of a compressed input etc.
+        # This bounds the filesystem use by a few inputs at a time, and the same goes for anything a normaliser keeps in memory while its context is open.
+        # It never touches user files, even for 'identity' cleanup: the context only owns its temporary dir.
+        # todo no need to release in debug mode?
+        contexts[cleaned].close()
 
     total = len(paths)
 
@@ -551,7 +553,7 @@ def _compute_groups_serial(
                     logger.debug('emitting group pivoted on %s, size %d', list(map(str, cpivots)), len(citems))
                     to_unlink = gitems[: len(gitems) if rm_last else -1]
                     for i in to_unlink:
-                        unlink_tmp_output(i)
+                        release_tmp_output(i)
                     return g
 
                 if right == total:
@@ -616,7 +618,7 @@ def _compute_groups_serial(
 
                 # intermediate files won't be used anymore
                 for i in items.items[1:-1]:
-                    unlink_tmp_output(i)
+                    release_tmp_output(i)
 
                 right += 1
 

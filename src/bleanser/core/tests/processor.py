@@ -55,6 +55,7 @@ def test_fileset(tmp_path: Path) -> None:
     assert fsce.issubset(fscea)
 
 
+@pytest.mark.parametrize('compressed', [False, True])
 @pytest.mark.parametrize(
     ('multiway', 'randomize'),
     [
@@ -64,9 +65,10 @@ def test_fileset(tmp_path: Path) -> None:
         (False, True),
     ],
 )  # fmt: skip
-def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool) -> None:
+def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool, compressed: bool) -> None:
     """
-    Check that relation processing is iterative in terms of not using too much disk space for temporary files
+    Check that relation processing is iterative in terms of not using too much disk space for temporary files,
+    and not keeping too many normalisation contexts open
     """
     # max size of each file
     one_mb = 1_000_000
@@ -75,22 +77,29 @@ def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool) -
     idir = tmp_path / 'inputs'
     idir.mkdir()
 
+    import lzma
     import string
     from random import Random
 
     r = Random(0)
     # each file would be approx 1mb in size
     inputs = []
+
+    def write_input(name: str, data: str) -> None:
+        if compressed:
+            ip = idir / f'{name}.txt.xz'
+            ip.write_bytes(lzma.compress(data.encode('utf8'), preset=0))
+        else:
+            ip = idir / f'{name}.txt'
+            ip.write_text(data)
+        inputs.append(ip)
+
     for g in range(4):  # 4 groups
         for i in range(20):  # 20 backups in each group
-            ip = idir / f'{g}_{i}.txt'
             text += str(i) + '\n'
             extra = r.choice(string.printable) + '\n' if randomize else ''
-            ip.write_text(text + extra)
-            inputs.append(ip)
-        ip = idir / f'{g}_sep.txt'
-        ip.write_text('GARBAGE')
-        inputs.append(ip)
+            write_input(f'{g}_{i}', text + extra)
+        write_input(f'{g}_sep', 'GARBAGE')
     ##
 
     idx = 0
@@ -107,6 +116,7 @@ def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool) -
         # - we keep the merged bit (about 1mb in this specific test cause of overlap)
         # - we keep one next file (1mb)
         # - we might need to copy the merged bit at some point as well to test it as a candidate for next
+        # - a compressed input also keeps its unpacked copy (1mb) for as long as its normalised file is around
         threshold = 7 * one_mb
         # check_call(['ls', '-al', gwdir])
 
@@ -117,17 +127,26 @@ def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool) -
         tmp_dir_spaces.append(ds)
         idx += 1
 
+    open_contexts = 0
+    max_open_contexts = 0
+
     class TestNormaliser(BaseNormaliser):
         MULTIWAY = multiway
         PRUNE_DOMINATED = True
 
         @contextmanager
         def normalise(self, *, path: Path) -> Generator[Normalised]:
+            nonlocal open_contexts, max_open_contexts
             normalised = self.tmp_dir / 'normalised'
             normalised.write_text(path.read_text())
             # ugh. it's the only place we can hook in to do frequent checks..
             check_tmp_dir_space(self._base_tmp_dir)
-            yield normalised
+            open_contexts += 1
+            max_open_contexts = max(max_open_contexts, open_contexts)
+            try:
+                yield normalised
+            finally:
+                open_contexts -= 1
 
     func = lambda paths: compute_groups(paths, Normaliser=TestNormaliser)
 
@@ -148,6 +167,10 @@ def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool) -
     # in 'steady' mode should take some space? more of a sanity check..
     took_space = len([x for x in tmp_dir_spaces if x > one_mb])
     assert took_space > 20
+
+    # at every point we only need both pivots and one next file
+    assert max_open_contexts <= 3
+    assert open_contexts == 0
 
 
 @pytest.mark.parametrize('multiway', [False, True])
@@ -225,7 +248,7 @@ def test_compressed(tmp_path: Path) -> None:
         assert normalised.is_relative_to(base_tmp_dir)
         assert normalised.read_bytes() == payloads[0]
 
-    # unpacked data shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    # unpacked data shouldn't stay in memory while the normalised file is in use
     retained = retained_memory(paths=inputs, Normaliser=TestNormaliser, base_tmp_dir=base_tmp_dir)
     assert retained < one_mb // 2, retained
 

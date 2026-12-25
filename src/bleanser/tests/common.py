@@ -63,7 +63,7 @@ def retained_memory(*, paths: Sequence[Path], Normaliser, base_tmp_dir: Path) ->
     """
     Returns how many bytes (as seen by tracemalloc) are still allocated while normalised contexts for all paths are open.
 
-    This mimics the way processor uses normalisers: contexts are only closed once all inputs are processed.
+    This mimics the way processor uses normalisers: a context stays open for as long as its normalised file is needed, and that can be long.
     """
     import gc
     import tracemalloc
