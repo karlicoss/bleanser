@@ -41,8 +41,10 @@ def _live(db: Path) -> dict[bytes, bytes]:
     """
     version = record.FolderReader(db).GetLatestVersion()
     assert version.current_log is not None, db
-    # Only the files that the manifest lists are part of the database.
-    # Compaction can leave others behind while the phone is taking the snapshot.
+    # Only the tables that the manifest lists are part of the database: compaction can leave others behind while the phone is taking the snapshot.
+    # NOTE: LevelDB would also replay a log numbered above the manifest's, which exists briefly before the manifest catches up, and it's knowingly not read here.
+    # Its records stay on the phone for about a month and show up in the following snapshots, so skipping it is like taking the snapshot a moment earlier.
+    # That could only lose data if this snapshot got pruned and then no other one was taken for a month, so think again before pruning with --remove.
     files = [version.current_log, *(name for tables in version.active_files.values() for name in tables)]
 
     latest: dict[bytes, tuple[int, bytes | None]] = {}
