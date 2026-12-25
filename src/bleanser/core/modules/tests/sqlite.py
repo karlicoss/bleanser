@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 
@@ -352,3 +353,64 @@ def test_sqlite_blobs_allowed(tmp_path: Path) -> None:
         Prune,
         Keep,
     ]
+
+
+def test_sqlite_connections_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    The processor keeps every normalised file, or the error it got instead, until it is done with the whole chunk.
+    A connection still open at that point keeps its file open too, so thousands of inputs run the process out of file descriptors.
+    """
+
+    class TrackedConnection(sqlite3.Connection):
+        closed = False
+
+        def close(self) -> None:
+            super().close()
+            self.closed = True
+
+    class CleanupError(Exception):
+        pass
+
+    class FailingCleanup(SqliteNormaliser):
+        @override
+        def cleanup(self, c: sqlite3.Connection) -> None:
+            raise CleanupError
+
+    # File names are short because the temporary paths repeat the input path twice, and SQLite can't open paths much over 500 characters.
+    good = _make_db(tmp_path / 'good.db', [b'\x00\x01'])
+    cleanup_fails = _make_db(tmp_path / 'fails.db', [b'\x00\x01'])
+    bad_blobs = _make_db(tmp_path / 'blobs.db', [b'\x00\x01'], bad=True)
+    corrupt = tmp_path / 'corrupt.db'
+    corrupt.write_bytes(b'SQLite format 3\x00' + b'garbage' * 1000)
+
+    opened: list[tuple[Any, TrackedConnection]] = []
+    connect = sqlite3.connect
+
+    def tracking_connect(*args: Any, **kwargs: Any) -> TrackedConnection:
+        conn = connect(*args, factory=TrackedConnection, **kwargs)
+        database = args[0] if len(args) > 0 else kwargs.get('database')
+        # Holding on to the connection also keeps the garbage collector from closing it, so the check below doesn't depend on its timing.
+        opened.append((database, conn))
+        return conn
+
+    monkeypatch.setattr(sqlite3, 'connect', tracking_connect)
+
+    # The last column is how many connections normalising opens before it finishes or fails.
+    # A full run opens seven: the quick check, three in dumben, the integrity check, cleanup, and the final check.
+    # If a number here changes, make sure the connections are still opened through sqlite3.connect, otherwise they aren't tracked.
+    scenarios: list[tuple[type[SqliteNormaliser], Path, AbstractContextManager[Any], int]] = [
+        (SqliteNormaliser, good         , nullcontext()                                     , 7),
+        (FailingCleanup  , cleanup_fails, pytest.raises(CleanupError)                       , 6),
+        (SqliteNormaliser, bad_blobs    , pytest.raises(RuntimeError, match='has type BLOB'), 7),
+        (SqliteNormaliser, corrupt      , pytest.raises(sqlite3.DatabaseError)              , 1),
+    ]  # fmt: skip
+
+    with ExitStack() as stack:
+        for Normaliser, db, expected, connections in scenarios:
+            before = len(opened)
+            with expected:
+                stack.enter_context(Normaliser(original=db, base_tmp_dir=tmp_path).do_normalise())
+            assert len(opened) - before == connections, db
+        # Checked while the normalised file and the errors are still held, as they are for the processor in the middle of a chunk.
+        still_open = [database for database, conn in opened if not conn.closed]
+        assert len(still_open) == 0, still_open

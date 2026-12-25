@@ -229,6 +229,9 @@ class SqliteNormaliser(BaseNormaliser):
 
         # ugh. in principle could use :memory: database here...
         # but then dumping it via iterdump() takes much more time then sqlite3 .dump command..
+        # NOTE: closing() is necessary here and for every other connection, 'with conn' on its own only commits.
+        # A connection that isn't closed explicitly keeps the file open until the garbage collector gets to it, which can be thousands of inputs later.
+        # See test_sqlite_connections_closed.
         with closing(sqlite3.connect(cleaned_db)) as conn, conn:
             # prevent it from generating unnecessary wal files
             conn.execute('PRAGMA journal_mode=MEMORY;')
@@ -244,11 +247,6 @@ class SqliteNormaliser(BaseNormaliser):
             # cleanup might take a bit of time, especially with UPDATE statements
             # but probably unavoidable?
             self.cleanup(conn)
-        # FIXME ugh annoying -- conn/tool can hold a reference to connection, so despite closing might hold the reference to the file (even though it's unlinked)
-        # this can result in running out of file descriptors
-        # really need to cover the whole things with tests more and then refactor...
-        del tool
-        del conn
 
         cleaned_db = _checked_db(cleaned_db, check='integrity', allowed_blobs=self.ALLOWED_BLOBS)
 
