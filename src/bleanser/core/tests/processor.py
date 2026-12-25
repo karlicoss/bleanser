@@ -196,6 +196,44 @@ def test_special_characters(tmp_path: Path) -> None:
     ]  # fmt: skip
 
 
+def test_compressed(tmp_path: Path) -> None:
+    """
+    Compressed inputs are unpacked into the temporary directory before normalisation
+    """
+    import lzma
+
+    class TestNormaliser(BaseNormaliser):
+        MULTIWAY = True
+        PRUNE_DOMINATED = True
+
+    one_mb = 1_000_000
+    # each input takes about 1mb when unpacked, and is fully contained in the next one
+    lines = [f'{i:09}\n' for i in range(one_mb // 10)]
+    payloads = [''.join(lines[: len(lines) - 3 + i]).encode('utf8') for i in range(4)]
+
+    inputs = []
+    for i, payload in enumerate(payloads):
+        ip = tmp_path / f'input{i}.txt.xz'
+        ip.write_bytes(lzma.compress(payload))
+        inputs.append(ip)
+
+    base_tmp_dir = tmp_path / 'tmp'
+    normaliser = TestNormaliser(original=inputs[0], base_tmp_dir=base_tmp_dir)
+    with normaliser.do_normalise() as normalised:
+        # shouldn't unpack next to the original file
+        assert normalised.is_relative_to(base_tmp_dir)
+        assert normalised.read_bytes() == payloads[0]
+
+    groups = list(compute_groups(inputs, Normaliser=TestNormaliser))
+    instructions = groups_to_instructions(groups)
+    assert [type(i) for i in instructions] == [
+        Keep,   # start of group
+        Prune,  # contained in the next one
+        Prune,  # contained in the next one
+        Keep,   # end of group
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize('multiway', [False, True])
 def test_simple(*, tmp_path: Path, multiway: bool) -> None:
     class TestNormaliser(BaseNormaliser):
