@@ -20,6 +20,18 @@ class Normaliser(BaseNormaliser):
 
     @contextmanager
     def normalise(self, *, path: Path) -> Generator[Normalised]:
+        cleaned = unique_file_in_tempdir(input_filepath=path, dir=self.tmp_dir, suffix='.xml')
+
+        # NOTE: parsing and cleanup deliberately happen in a separate method.
+        # Otherwise the parsed tree would stay in memory while we're suspended at the yield below, see the note in BaseNormaliser.normalise.
+        self._dump_cleaned(path=path, cleaned=cleaned)
+
+        # todo meh... see Fileset._union
+        # this gives it a bit of a speedup
+        sort_file(cleaned)
+        yield cleaned
+
+    def _dump_cleaned(self, *, path: Path, cleaned: Path) -> None:
         # todo not sure if need to release some resources here...
         parser = etree.XMLParser(remove_blank_text=True)
         # TODO we seem to lose comments here... meh
@@ -33,21 +45,33 @@ class Normaliser(BaseNormaliser):
 
         et = self.cleanup(et)
 
-        cleaned = unique_file_in_tempdir(input_filepath=path, dir=self.tmp_dir, suffix='.xml')
-        cleaned.write_text(etree.tostring(et, encoding="unicode"))
-
         # TODO what is the assumption about shape?
         # either list of xml entries
         # or top-level thing with children
-
-        # todo meh... see Fileset._union
-        # this gives it a bit of a speedup
-        sort_file(cleaned)
-        yield cleaned
+        cleaned.write_text(etree.tostring(et, encoding="unicode"))
 
 
 if __name__ == '__main__':
     Normaliser.main()
+
+
+def test_xml_memory(tmp_path: Path) -> None:
+    """
+    Parsed tree shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    """
+    import inspect
+
+    path = tmp_path / 'f.xml'
+    path.write_text('<root><x>text1</x><x>text2</x></root>')
+
+    normaliser = Normaliser(original=path, base_tmp_dir=tmp_path / 'tmp')
+    normaliser.tmp_dir.mkdir(parents=True)
+    cm = normaliser.normalise(path=path)
+    with cm:
+        # the tree is allocated by libxml, so it's invisible to tracemalloc
+        # instead, check that nothing is holding on to it while we're inside the context
+        held = inspect.getgeneratorlocals(cm.gen)
+        assert not any(isinstance(v, etree._Element) for v in held.values()), held
 
 
 def test_xml_simple(tmp_path: Path) -> None:
