@@ -162,7 +162,6 @@ class BaseNormaliser:
         """
         self.tmp_dir.mkdir(parents=True)
         try:
-            # FIXME write a test for compressed stuff
             with self.unpacked(path=self.original, wdir=self.tmp_dir) as unpacked:
                 ## backwards compatibility -- do_cleanup used to take input path and tmp dir
                 do_cleanup = getattr(self, 'do_cleanup', None)
