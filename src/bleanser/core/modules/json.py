@@ -39,11 +39,22 @@ class JsonNormaliser(BaseNormaliser):
         #         'application/json',
         # }, mp
 
-        j = orjson.loads(path.read_text())
-        j = self.cleanup(j)
-
         # create a tempfile to write flattened data to
         cleaned = unique_file_in_tempdir(input_filepath=path, dir=self.tmp_dir, suffix='.json')
+
+        # NOTE: parsing and flattening deliberately happen in a separate method.
+        # Otherwise parsed json would stay in memory while we're suspended at the yield below, see the note in BaseNormaliser.normalise.
+        self._flatten(path=path, cleaned=cleaned)
+
+        # todo meh... see Fileset._union
+        # this gives it a bit of a speedup, just calls out to unix sort
+        sort_file(cleaned)
+
+        yield cleaned
+
+    def _flatten(self, *, path: Path, cleaned: Path) -> None:
+        j = orjson.loads(path.read_bytes())
+        j = self.cleanup(j)
 
         with cleaned.open('w') as fo:
             if isinstance(j, list):
@@ -59,15 +70,27 @@ class JsonNormaliser(BaseNormaliser):
                 for i in v:
                     print(f'{k} ::: {orjson.dumps(i, option=orjson.OPT_SORT_KEYS).decode("utf8")}', file=fo)
 
-        # todo meh... see Fileset._union
-        # this gives it a bit of a speedup, just calls out to unix sort
-        sort_file(cleaned)
-
-        yield cleaned
-
 
 if __name__ == '__main__':
     JsonNormaliser.main()
+
+
+def test_json_memory(tmp_path: Path) -> None:
+    """
+    Parsed json shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    """
+    from bleanser.tests.common import retained_memory
+
+    one_mb = 1_000_000
+    paths = []
+    for i in range(4):
+        p = tmp_path / f'{i}.json'
+        # this is about 1mb as text, and takes several times more when parsed
+        p.write_bytes(orjson.dumps([{'id': x, 'text': f'item {x}'} for x in range(30_000)]))
+        paths.append(p)
+
+    retained = retained_memory(paths=paths, Normaliser=JsonNormaliser, base_tmp_dir=tmp_path / 'tmp')
+    assert retained < one_mb, retained
 
 
 # TODO actually implement some artificial json test
