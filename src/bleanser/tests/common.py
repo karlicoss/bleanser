@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,28 @@ def actions2(*, path: Path, rglob: str, Normaliser, threads: int | None = None) 
         pruned   =[str(c.relative_to(path)) for c in pruned   ],
         remaining=[str(c.relative_to(path)) for c in remaining],
     )  # fmt: skip
+
+
+def retained_memory(*, paths: Sequence[Path], Normaliser, base_tmp_dir: Path) -> int:
+    """
+    Returns how many bytes (as seen by tracemalloc) are still allocated while normalised contexts for all paths are open.
+
+    This mimics the way processor uses normalisers: contexts are only closed once all inputs are processed.
+    """
+    import gc
+    import tracemalloc
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        tracemalloc.start()
+        stack.callback(tracemalloc.stop)
+        (before, _peak) = tracemalloc.get_traced_memory()
+        for path in paths:
+            normaliser = Normaliser(original=path, base_tmp_dir=base_tmp_dir)
+            stack.enter_context(normaliser.do_normalise())
+        gc.collect()
+        (after, _peak) = tracemalloc.get_traced_memory()
+        return after - before
 
 
 @contextmanager

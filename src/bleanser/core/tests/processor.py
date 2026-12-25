@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from ...tests.common import retained_memory
 from ..common import Group, Keep, Prune
 from ..processor import BaseNormaliser, FileSet, Normalised, compute_groups, groups_to_instructions
 from ..utils import total_dir_size
@@ -223,6 +224,10 @@ def test_compressed(tmp_path: Path) -> None:
         # shouldn't unpack next to the original file
         assert normalised.is_relative_to(base_tmp_dir)
         assert normalised.read_bytes() == payloads[0]
+
+    # unpacked data shouldn't stay in memory while we're waiting for the rest of inputs to be processed
+    retained = retained_memory(paths=inputs, Normaliser=TestNormaliser, base_tmp_dir=base_tmp_dir)
+    assert retained < one_mb // 2, retained
 
     groups = list(compute_groups(inputs, Normaliser=TestNormaliser))
     instructions = groups_to_instructions(groups)

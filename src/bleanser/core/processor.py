@@ -146,6 +146,10 @@ class BaseNormaliser:
               Note that it's not necessarily the same as self.original, e.g. if the original file was compressed
 
         subclasses would typically override this, reading from 'path' as the input file
+
+        NOTE: the caller might stay inside this context until all inputs are processed, see _compute_groups_serial.
+        Local variables of a generator stay alive while it's suspended at yield, so parsed data kept in them piles up in memory for every input.
+        To avoid that, parse and process in a separate function/method, so its local variables are gone by the time we yield.
         '''
         yield path
 
@@ -203,18 +207,19 @@ class BaseNormaliser:
             yield path
             return
 
-        # todo ok, kinda annoying that a lot of time is spent unpacking xz files...
-        # not sure what to do about it
-        with CPath(str(path)).open(mode='rb') as fo:
-            res = fo.read()
-
         # TODO maybe keep track of original files in the Normaliser and assert before removing anything
         # this would ensure the logic for using extra files is safe
 
         # TODO not sure if cleaned path _has_ to be in wdir? can we return the orig path?
         # maybe if the cleanup method is not implemented?
         cleaned_path = unique_file_in_tempdir(input_filepath=path, dir=wdir)
-        cleaned_path.write_bytes(res)
+
+        # todo ok, kinda annoying that a lot of time is spent unpacking xz files...
+        # not sure what to do about it
+        # NOTE: copying in chunks instead of reading the whole file into a variable.
+        # Such a variable would stay in memory while we're suspended at the yield below, see the note in normalise.
+        with CPath(str(path)).open(mode='rb') as fi, cleaned_path.open('wb') as fo:
+            shutil.copyfileobj(fi, fo)
         # writing to tmp does take a while... hmm
         yield cleaned_path
 
