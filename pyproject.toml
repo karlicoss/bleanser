@@ -38,6 +38,9 @@ zstd = [
 protobuf = [
     "protobuf",  # for reading protobuf blobs (required by modules.google_timeline_android)
 ]
+leveldb = [
+    "dfindexeddb",  # for reading LevelDB directories (required by modules.google_timeline_raw_android)
+]
 HPI = [  # for bleanser.modules.hpi
     "HPI",
 ]
@@ -53,7 +56,7 @@ testing = [
     "ruff",
 
     # optional deps that we include in all testing
-    "bleanser[extra,json,xml,protobuf]",
+    "bleanser[extra,json,xml,protobuf,leveldb]",
 ]
 typecheck = [
     "mypy",
@@ -70,6 +73,13 @@ typecheck-all = [
 
     { include-group = "typecheck" },
 ]
+
+
+[tool.uv.sources]
+# The latest dfindexeddb release (20260210) pins python-snappy==0.6.1, a C extension that needs the Snappy headers to build.
+# Upstream dropped the pin right after that release, so use its main branch until the next one.
+# https://github.com/google/dfindexeddb/pull/79
+dfindexeddb = { git = "https://github.com/google/dfindexeddb", rev = "b65ff9bd6dedb61e7b288e1bdadf68ef6b1f56bb" }
 
 
 [build-system]
