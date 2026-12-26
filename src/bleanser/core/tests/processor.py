@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ...tests.common import retained_memory
+from ...tests.common import check_open_fds, retained_memory
 from ..common import Group, Keep, Prune
 from ..processor import BaseNormaliser, FileSet, Normalised, compute_groups, groups_to_instructions
 from ..utils import total_dir_size
@@ -175,7 +175,10 @@ def test_bounded_resources(*, tmp_path: Path, multiway: bool, randomize: bool, c
 
 @pytest.mark.parametrize('multiway', [False, True])
 def test_many_files(*, tmp_path: Path, multiway: bool) -> None:
-    N = 2000
+    """
+    Check that processing doesn't accumulate open file descriptors as it goes through the inputs
+    """
+    N = 200
 
     # BaseNormaliser is just emitting original file by default, which is what we want here
     class TestNormaliser(BaseNormaliser):
@@ -188,10 +191,11 @@ def test_many_files(*, tmp_path: Path, multiway: bool) -> None:
         paths.append(p)
         p.write_text(str(i % 10 > 5) + '\n')
 
-    groups = list(compute_groups(paths, Normaliser=TestNormaliser))
+    # a group is emitted every few inputs, so descriptors are checked all the way through
+    groups = list(check_open_fds(compute_groups(paths, Normaliser=TestNormaliser)))
 
-    # shouldn't crash due to open files or something, at least
-    expected = 399 if multiway else 799
+    assert not any(g.error for g in groups)
+    expected = 39 if multiway else 79
     assert len(groups) == expected
 
 

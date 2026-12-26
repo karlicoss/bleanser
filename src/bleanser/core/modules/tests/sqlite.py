@@ -7,6 +7,7 @@ from typing import Any, override
 
 import pytest
 
+from ....tests.common import check_open_fds
 from ...common import Keep, Prune
 from ...processor import compute_groups, compute_instructions, groups_to_instructions
 from ..sqlite import SqliteNormaliser, _checked_db, _postprocess_dump_hex, _postprocess_dump_hex_line
@@ -229,11 +230,15 @@ def test_sqlite_hex_postprocess_file(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize('multiway', [False, True])
 def test_sqlite_many(*, tmp_path: Path, multiway: bool) -> None:
+    """
+    Check that processing doesn't accumulate open file descriptors (e.g. sqlite connections) as it goes through the inputs
+    """
+
     class TestNormaliser(SqliteNormaliser):
         MULTIWAY = multiway
         PRUNE_DOMINATED = True
 
-    N = 2000
+    N = 200
 
     paths = []
     d: dict[str, Any] = {}
@@ -245,14 +250,25 @@ def test_sqlite_many(*, tmp_path: Path, multiway: bool) -> None:
         p = _dict2db(d, to=tmp_path / f'{i:04}.db')
         paths.append(p)
 
-    # shouldn't crash
-    _instructions = list(
-        compute_instructions(
-            paths,
-            Normaliser=TestNormaliser,
-            threads=None,
+    # instructions are emitted every few inputs, so descriptors are checked all the way through
+    instructions = list(
+        check_open_fds(
+            compute_instructions(
+                paths,
+                Normaliser=TestNormaliser,
+                threads=None,
+            )
         )
     )
+
+    # normalisation errors don't raise, they end up as error groups
+    assert not any(i.group.error for i in instructions)
+    # every run of ten databases only grows, so
+    # - in twoway   mode: the first and the last database of each run are kept
+    # - in multiway mode: the very first database and the last one of each run are kept
+    kept = 21 if multiway else 40
+    assert len([i for i in instructions if isinstance(i, Keep)]) == kept
+    assert len([i for i in instructions if isinstance(i, Prune)]) == N - kept
 
 
 # TODO add some tests for my own dbs? e.g. stashed

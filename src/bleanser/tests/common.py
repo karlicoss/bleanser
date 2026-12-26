@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +79,27 @@ def retained_memory(*, paths: Sequence[Path], Normaliser, base_tmp_dir: Path) ->
         gc.collect()
         (after, _peak) = tracemalloc.get_traced_memory()
         return after - before
+
+
+def open_fds() -> int:
+    """
+    Returns the number of file descriptors open in the current process.
+    """
+    # /dev/fd lists descriptors of the calling process, both on Linux and macOS
+    return len(list(Path('/dev/fd').iterdir()))
+
+
+def check_open_fds[T](items: Iterable[T], *, slack: int = 10) -> Iterator[T]:
+    """
+    Yields the items, checking before each one that the process hasn't accumulated open file descriptors since the start.
+
+    Meant for lazy results of the processor, so the check runs while inputs are still being processed.
+    """
+    before = open_fds()
+    for item in items:
+        fds = open_fds()
+        assert fds - before <= slack, (before, fds)
+        yield item
 
 
 @contextmanager
