@@ -11,6 +11,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from ...tests.common import hack_attribute
 from ..common import Keep, Prune, divide_by_size
 from ..processor import BaseNormaliser, compute_instructions
 from .processor_property_checks import Snapshot, assert_instruction_safety
@@ -137,6 +138,27 @@ def test_three_workers_preserve_safety_across_two_chunk_boundaries() -> None:
         # Each chunk keeps its boundaries and prunes its middle; adjacent keeps expose both chunk boundaries.
         assert [type(instruction) for instruction in instructions] == [Keep, Prune, Keep] * 3
         assert_instruction_safety(snapshots=snapshots, paths=paths, instructions=instructions)
+
+
+@pytest.mark.parametrize('threads', [None, 1, 2])
+def test_settings_overrides_reach_pool_workers(*, threads: int | None) -> None:
+    # Each snapshot strictly contains the previous one, so only prune-dominated mode can prune anything.
+    snapshots: list[Snapshot] = [frozenset('abcdef'[: i + 1]) for i in range(6)]
+
+    with TemporaryDirectory() as td:
+        paths = _materialise(directory=Path(td), snapshots=snapshots)
+
+        def pruned(**kwargs) -> int:
+            instructions = list(
+                compute_instructions(paths, Normaliser=_ExactProcessPoolNormaliser, threads=threads, **kwargs)
+            )
+            return sum(isinstance(instruction, Prune) for instruction in instructions)
+
+        assert pruned() == 0
+        # Spawned workers re-import the normaliser class, so they must receive the settings rather than read them.
+        assert pruned(prune_dominated=True) > 0
+        with hack_attribute(_ExactProcessPoolNormaliser, 'PRUNE_DOMINATED', value=True):
+            assert pruned() > 0
 
 
 @pytest.mark.parametrize(

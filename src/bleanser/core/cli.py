@@ -124,18 +124,19 @@ def prune(
 
     paths = _get_paths(path=path, glob=glob, from_=from_, to=to, sort_by=sort_by)
 
-    if multiway is not None:
-        for Normaliser in Normalisers:
-            Normaliser.MULTIWAY = multiway
-    if prune_dominated is not None:
-        for Normaliser in Normalisers:
-            Normaliser.PRUNE_DOMINATED = prune_dominated
-
     # TODO maybe move this logic insode apply_instructions?
     # then can print instructions for different normalisers
     all_instructions: list[list[Instruction]] = []
     for Normaliser in Normalisers:
-        instructions = list(compute_instructions(paths, Normaliser=Normaliser, threads=threads))
+        instructions = list(
+            compute_instructions(
+                paths,
+                Normaliser=Normaliser,
+                threads=threads,
+                multiway=multiway,
+                prune_dominated=prune_dominated,
+            )
+        )
         all_instructions.append(instructions)
 
     for path_instructions in zip(*all_instructions, strict=True):

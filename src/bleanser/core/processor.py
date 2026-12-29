@@ -236,7 +236,13 @@ def compute_groups(
     *,
     Normaliser: type[BaseNormaliser],
     threads: int | None = None,
+    multiway: bool | None = None,
+    prune_dominated: bool | None = None,
 ) -> Iterator[Group]:
+    """
+    threads: None processes everything lazily in the current process, otherwise uses a process pool (0 means all cpus)
+    multiway/prune_dominated: override Normaliser's settings unless None
+    """
     assert len(paths) == len(set(paths)), paths  # just in case
     assert len(paths) > 0  # just in case
 
@@ -266,6 +272,9 @@ def compute_groups(
                     func,
                     paths=pp,
                     Normaliser=Normaliser,
+                    # Resolve the settings in this process: workers spawned by the pool wouldn't see overridden class attributes.
+                    multiway=Normaliser.MULTIWAY if multiway is None else multiway,
+                    prune_dominated=Normaliser.PRUNE_DOMINATED if prune_dominated is None else prune_dominated,
                     base_tmp_dir=base_tmp_dir,
                 )
             )
@@ -439,6 +448,8 @@ def _compute_groups_serial(
     paths: Sequence[Path],
     *,
     Normaliser: type[BaseNormaliser],
+    multiway: bool,
+    prune_dominated: bool,
     base_tmp_dir: Path,
 ) -> Iterable[Group]:
     assert len(paths) > 0
@@ -573,9 +584,9 @@ def _compute_groups_serial(
                 else:
                     nitems = items.union(right_res)
 
-                    if Normaliser.MULTIWAY:
+                    if multiway:
                         # otherwise doesn't make sense?
-                        assert Normaliser.PRUNE_DOMINATED
+                        assert prune_dominated
 
                         # in multiway mode we check if the boundaries (pivots) contain the rest
                         npivots = rstack.enter_context(fset(lpfile, right_res))
@@ -586,7 +597,7 @@ def _compute_groups_serial(
                         s1 = rstack.enter_context(fset(before_right))
                         s2 = rstack.enter_context(fset(right_res))
 
-                        if not Normaliser.PRUNE_DOMINATED:
+                        if not prune_dominated:
                             dominated = s1.issame(s2)
                         else:
                             dominated = s1.issubset(s2)
@@ -729,11 +740,15 @@ def compute_instructions(
     *,
     Normaliser: type[BaseNormaliser],
     threads: int | None,
+    multiway: bool | None = None,
+    prune_dominated: bool | None = None,
 ) -> Iterator[Instruction]:
     groups: Iterable[Group] = compute_groups(
         paths=paths,
         Normaliser=Normaliser,
         threads=threads,
+        multiway=multiway,
+        prune_dominated=prune_dominated,
     )
     instructions: Iterable[Instruction] = groups_to_instructions(groups)
     total = len(paths)
