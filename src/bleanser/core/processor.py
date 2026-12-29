@@ -241,7 +241,8 @@ def compute_groups(
     assert len(paths) > 0  # just in case
 
     pool = DummyExecutor() if threads is None else ProcessPoolExecutor(max_workers=None if threads == 0 else threads)
-    with pool, bleanser_tmp_directory() as base_tmp_dir:
+    # The pool goes last, so it's shut down first: otherwise workers might still be writing to the directory while it's being removed.
+    with bleanser_tmp_directory() as base_tmp_dir, pool:
         workers = getattr(pool, '_max_workers')
         workers = min(workers, len(paths))  # no point in using too many workers
         logger.info('using %d workers', workers)
